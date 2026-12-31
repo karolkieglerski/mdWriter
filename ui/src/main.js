@@ -10,9 +10,11 @@ import { language, setLanguage, t, translatePage } from './i18n.js';
 import { smoothScroll } from './scroll.js';
 import { createTree } from './tree.js';
 import { applyTheme, bindWindow } from './window.js';
+import { isMac, isWindowsPath, shortcutAction, shortcutLabel } from './platform.js';
 
 let lib = L.emptyLibrary();
 let selectedCategory = null;
+let platformName = 'windows';
 /** Otwarte pliki: id → { state, saved, crlf, bom, modified, error } */
 const open = new Map();
 const view = new EditorView({ parent: $('#editor') });
@@ -21,18 +23,34 @@ const stopScroll = smoothScroll(view.scrollDOM);
 let shown = null;
 /** Trwa okno dialogowe lub zapis; nie odświeżamy wtedy plików z dysku. */
 let busy = 0;
+let libraryReady = false;
+let initialized = false;
+let quitPending = false;
+let waitingForDialog = false;
+const pendingMenuActions = [];
+
+function completeTask() {
+  busy--;
+  continueQuit();
+}
 
 const tree = createTree({
   get lib() { return lib; },
   get activeId() { return lib.active; },
   get selectedCategory() { return selectedCategory; },
   isDirty,
+  locationTitle: (path) => isMac(platformName) && isWindowsPath(path)
+    ? t('Ścieżka Windows — wskaż plik na Macu')
+    : path,
   openFile: (id) => { selectCategory(null); activate(id); },
   selectCategory: (id) => { selectCategory(id); persist(); },
   changed: () => { render(); persist(); },
 });
 
 const messageOf = (e) => e?.message ?? String(e);
+const fileErrorMessage = (error, path) => isMac(platformName) && isWindowsPath(path)
+  ? t('Dokument był zapisany w Windows. Wskaż jego położenie na Macu.')
+  : messageOf(error);
 const fail = (e) => toast(messageOf(e), 'error');
 
 // ——— Treść i szkice ———
@@ -62,6 +80,7 @@ let queue = Promise.resolve();
 /** Zapisuje segregator razem ze szkicami. Zapisy idą po kolei. */
 function flush() {
   clearTimeout(timer);
+  if (!libraryReady) return queue;
   const data = snapshot();
   const result = queue.then(() => api.saveLibrary(data));
   queue = result.catch(() => {});
@@ -69,6 +88,7 @@ function flush() {
 }
 function persist() {
   clearTimeout(timer);
+  if (!libraryReady) return;
   timer = setTimeout(() => {
     flush().catch((e) => toast(t('Nie udało się zapisać segregatora: {0}', messageOf(e)), 'error'));
   }, 400);
@@ -76,11 +96,21 @@ function persist() {
 
 // ——— Otwieranie plików ———
 
-const newState = (f, text) => createState(text, { mode: lib.mode, path: f.path, onChange: contentChanged });
+const newState = (f, text) => createState(text, { mode: lib.mode, path: f.path, onChange: contentChanged, platform: platformName });
 
 async function load(f) {
   if (!f.path) {
     open.set(f.id, { state: newState(f, f.draft ?? ''), saved: null, crlf: false, bom: false, modified: null });
+    return;
+  }
+  if (isMac(platformName) && isWindowsPath(f.path)) {
+    const message = fileErrorMessage(null, f.path);
+    if (f.draft != null) {
+      open.set(f.id, { state: newState(f, f.draft), saved: null, crlf: false, bom: false, modified: f.draftBase });
+      toast(t('{0} Pokazuję niezapisany szkic.', message), 'error');
+    } else {
+      open.set(f.id, { error: message });
+    }
     return;
   }
   try {
@@ -96,7 +126,7 @@ async function load(f) {
   } catch (e) {
     if (f.draft != null) {
       open.set(f.id, { state: newState(f, f.draft), saved: null, crlf: false, bom: false, modified: f.draftBase });
-      toast(t('{0} Pokazuję niezapisany szkic.', messageOf(e)), 'error');
+      toast(t('{0} Pokazuję niezapisany szkic.', fileErrorMessage(e, f.path)), 'error');
     } else {
       open.set(f.id, { error: messageOf(e) });
     }
@@ -143,7 +173,7 @@ async function activate(id, focus = true) {
       shown = id;
       stopScroll();
       view.setState(rt.state);
-      configure(view, lib.mode, f.path);
+      configure(view, lib.mode, f.path, platformName);
     }
   }
   render();
@@ -170,7 +200,7 @@ function renderCrumbs() {
     const c = L.category(lib, f.category);
     // Pełna ścieżka jest w dymku i w drzewku, tu zabrakłoby na nią miejsca.
     if (c) parts.push(h('span', { class: 'parent', title: pathName(c.id), 'data-tauri-drag-region': true }, (c.parent ? '… › ' : '') + c.name), icon('ChevronRight'));
-    parts.push(h('span', { title: f.path ?? '', 'data-tauri-drag-region': true }, f.name + (isDirty(f) ? ' •' : '')));
+    parts.push(h('span', { title: f.path ? tree.locationTitle(f.path) : '', 'data-tauri-drag-region': true }, f.name + (isDirty(f) ? ' •' : '')));
   }
   $('#crumbs').replaceChildren(...parts);
 }
@@ -181,8 +211,20 @@ function renderEmpty() {
   $('#editor').hidden = !shown;
   $('#empty').hidden = Boolean(f && !error);
   if (error) {
-    $('#empty').replaceChildren(h('p', {}, error), h('p', {}, f.path),
-      h('button', { class: 'btn', onclick: () => activate(f.id) }, t('Spróbuj ponownie')));
+    const relocate = isMac(platformName) && isWindowsPath(f.path);
+    const content = relocate
+      ? [
+        h('p', {}, error),
+        h('p', {}, t('Wybierz plik Markdown na Macu. Po wskazaniu program zapamięta jego nową ścieżkę.')),
+        h('button', { class: 'btn', onclick: () => locateFile(f.id) }, t('Wskaż plik')),
+      ]
+      : [
+        h('p', {}, error),
+        h('p', {}, f.path),
+        h('button', { class: 'btn', onclick: () => activate(f.id) }, t('Spróbuj ponownie')),
+        h('button', { class: 'btn ghost', onclick: () => locateFile(f.id) }, t('Wskaż plik')),
+      ];
+    $('#empty').replaceChildren(...content);
   } else if (!f) {
     $('#empty').replaceChildren(h('p', {}, t('Wybierz plik z segregatora, utwórz nowy albo otwórz istniejący.')));
   }
@@ -221,10 +263,10 @@ function selectCategory(id) {
 // ——— Zapis ———
 
 /** Wykonuje jedno zadanie naraz i pokazuje jego błąd. */
-const task = (fn) => async () => {
+const task = (fn) => async (...args) => {
   if (busy) return;
   busy++;
-  try { await fn(); } catch (e) { fail(e); } finally { busy--; }
+  try { await fn(...args); } catch (e) { fail(e); } finally { completeTask(); }
 };
 
 async function write(f, path, expected) {
@@ -265,7 +307,7 @@ async function doSaveAs() {
   if (!f) return;
   const path = await api.pickSave(t('Zapisz jako'), suggestedName(f), 'md', f.path);
   if (!path) return;
-  const other = L.fileByPath(lib, path);
+  const other = L.fileByPath(lib, path, platformName);
   const replaced = other && other !== f ? other : null;
   if (replaced && isDirty(replaced)) {
     throw new Error(t('„{0}” jest już w segregatorze i ma niezapisane zmiany. Zapisz go najpierw albo wybierz inną nazwę.', replaced.name));
@@ -277,7 +319,7 @@ async function doSaveAs() {
   }
   f.path = path;
   f.name = L.baseName(path);
-  if (f.id === shown) configure(view, lib.mode, path);
+  if (f.id === shown) configure(view, lib.mode, path, platformName);
   saved(f);
 }
 
@@ -304,11 +346,13 @@ async function exportDoc(extension) {
     const page = $('#print');
     page.innerHTML = html;
     document.title = title;
+    document.documentElement.dataset.exportingPdf = 'true';
     try {
       await Promise.all([...page.querySelectorAll('img')].map((img) => img.decode().catch(() => {})));
       await api.exportPdf(path);
     } finally {
       page.replaceChildren();
+      delete document.documentElement.dataset.exportingPdf;
       document.title = 'mdWriter';
     }
   }
@@ -335,6 +379,25 @@ async function askParent() {
   return answer === 'sub' ? c.id : null;
 }
 
+const locateFile = task(async (id) => {
+  const f = L.file(lib, id);
+  if (!f) return;
+  const [path] = await api.pickOpen();
+  if (!path) return;
+  const other = L.fileByPath(lib, path, platformName);
+  if (other && other !== f) {
+    if (isDirty(other)) throw new Error(t('„{0}” jest już w segregatorze i ma niezapisane zmiany. Zapisz go najpierw albo wybierz inną nazwę.', other.name));
+    open.delete(other.id);
+    L.removeFile(lib, other.id);
+  }
+  f.path = path;
+  f.name = L.baseName(path);
+  open.delete(f.id);
+  await activate(f.id);
+  render();
+  persist();
+});
+
 const actions = {
   async newCategory() {
     const parent = await askParent();
@@ -354,7 +417,7 @@ const actions = {
   open: task(async () => {
     let last;
     for (const path of await api.pickOpen()) {
-      let f = L.fileByPath(lib, path);
+      let f = L.fileByPath(lib, path, platformName);
       if (!f) {
         try {
           const doc = await api.readDoc(path);
@@ -444,7 +507,7 @@ async function switchMode(mode) {
     { duration: reducedMotion.matches ? 0 : 200, easing: 'ease-in-out', fill: 'forwards' });
   const out = fade(1, 0);
   await out.finished;
-  if (shown) configure(view, lib.mode, L.file(lib, shown).path);
+  if (shown) configure(view, lib.mode, L.file(lib, shown).path, platformName);
   const back = fade(0, 1);
   await back.finished;
   out.cancel();
@@ -459,7 +522,7 @@ function buildToolbar() {
     if (tool === SEPARATOR) return h('span', { class: 'sep' });
     if (tool === 'heading') return headingMenu(run);
     const [name, label, command] = tool;
-    return h('button', { class: 'icon-btn', title: t(label), 'aria-label': t(label), onclick: run(command) }, icon(name));
+    return h('button', { class: 'icon-btn', title: shortcutLabel(t(label), platformName), 'aria-label': shortcutLabel(t(label), platformName), onclick: run(command) }, icon(name));
   }));
   for (const button of document.querySelectorAll('#mode button')) {
     button.addEventListener('click', () => switchMode(button.dataset.mode));
@@ -530,6 +593,66 @@ function fillCategoryMenu(panel, close) {
   );
 }
 
+function requestQuit() {
+  quitPending = true;
+  continueQuit();
+}
+
+async function continueQuit() {
+  if (!quitPending || !initialized || busy) return;
+  const dialog = $('#confirm');
+  if (dialog.open) {
+    if (!waitingForDialog) {
+      waitingForDialog = true;
+      dialog.addEventListener('close', () => {
+        waitingForDialog = false;
+        continueQuit();
+      }, { once: true });
+    }
+    return;
+  }
+  quitPending = false;
+  busy++;
+  try {
+    await flush();
+    await api.quitApp();
+  } catch (error) {
+    fail(error);
+  } finally {
+    completeTask();
+  }
+}
+
+function handleMenuAction(action) {
+  if (!initialized) {
+    pendingMenuActions.push(action);
+    return;
+  }
+  if (action === 'quit') { requestQuit(); return; }
+  if (!libraryReady || quitPending || $('#confirm').open) return;
+  const fileCommands = ['newFile', 'open', 'save', 'saveAs', 'exportHtml', 'exportPdf'];
+  const editorCommands = {
+    undo: () => undo(view),
+    redo: () => redo(view),
+    bold: () => F.toggleInline('**')(view),
+    italic: () => F.toggleInline('*')(view),
+    link: () => F.insertLink(view),
+  };
+  if (action === 'fullscreen') {
+    task(async () => appWindow.setFullscreen(!await appWindow.isFullscreen()))();
+  } else if (fileCommands.includes(action)) {
+    actions[action]();
+  } else if (shown && Object.hasOwn(editorCommands, action)) {
+    editorCommands[action]();
+    view.focus();
+  }
+}
+
+function bindMenuEvents() {
+  if (!isMac(platformName)) return;
+  api.onMenuAction(handleMenuAction).then(() => api.menuReady()).catch(fail);
+}
+
 function bindEvents() {
   $('#theme').addEventListener('click', () => {
     lib.theme = lib.theme === 'dark' ? 'light' : 'dark';
@@ -542,25 +665,26 @@ function bindEvents() {
     await api.setLanguage(language() === 'pl' ? 'en' : 'pl');
     location.reload();
   }));
-  smoothScroll($('#tree'));
+  if (!isMac(platformName)) smoothScroll($('#tree'));
   menu($('#export-menu'));
   menu($('#sort-menu'), fillSortMenu);
   menu($('#category-menu'), fillCategoryMenu);
   for (const el of document.querySelectorAll('[data-do]')) el.addEventListener('click', () => actions[el.dataset.do]());
 
-  const shortcuts = { s: 'save', S: 'saveAs', n: 'newFile', o: 'open' };
   window.addEventListener('keydown', (e) => {
     if ($('#confirm').open) return;
+    const mac = isMac(platformName);
+    const modifier = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
     // Przeglądarkowe odświeżanie i drukowanie nie mają sensu w tym oknie.
-    if (e.key === 'F5' || (e.ctrlKey && !e.altKey && /^[rp]$/i.test(e.key))) e.preventDefault();
-    // Alt+Ctrl to na polskiej klawiaturze litery ś, ń, ó.
-    if (!e.ctrlKey || e.altKey) return;
-    const action = shortcuts[e.shiftKey ? e.key.toUpperCase() : e.key.toLowerCase()];
+    if (e.key === 'F5' || (modifier && !e.altKey && /^[rp]$/i.test(e.key))) e.preventDefault();
+    const action = shortcutAction(e, platformName);
     if (!action) return;
     e.preventDefault();
     e.stopPropagation();
-    if (!e.repeat) actions[action]();
+    // Skróty menu macOS wykonują polecenie tylko raz, przez zdarzenie z natywnego menu.
+    if (!mac && !e.repeat) actions[action]();
   }, true);
+
 
   // Linki otwierają się w przeglądarce, nigdy w oknie programu.
   for (const type of ['click', 'auxclick']) {
@@ -591,12 +715,15 @@ function bindEvents() {
 }
 
 async function init() {
-  document.head.append(h('style', {}, `@media print{${DOC_CSS}}`));
+  document.head.append(h('style', {}, DOC_CSS));
+  platformName = await api.platform();
+  document.documentElement.dataset.platform = platformName;
+  bindMenuEvents();
   setLanguage(await api.language());
-  translatePage();
+  translatePage(platformName);
   $('#language').textContent = language().toUpperCase();
   fillIcons();
-  bindWindow(fail);
+  bindWindow(fail, platformName);
   buildToolbar();
   let loaded;
   try {
@@ -608,6 +735,7 @@ async function init() {
     return;
   }
   if (loaded.library) lib = loaded.library;
+  libraryReady = true;
   if (!L.SORTS[lib.sort]) lib.sort = 'name';
   lib.theme = lib.theme === 'dark' ? 'dark' : 'light';
   applyTheme(lib.theme);
@@ -622,4 +750,10 @@ async function init() {
 }
 
 // Okno startuje ukryte, żeby nie mignęło w złych kolorach.
-init().finally(() => appWindow.show());
+init().catch(fail).finally(() => {
+  initialized = true;
+  appWindow.show();
+  const pending = pendingMenuActions.splice(0);
+  for (const action of pending) handleMenuAction(action);
+  continueQuit();
+});

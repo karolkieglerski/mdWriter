@@ -2,6 +2,10 @@
 const { invoke } = window.__TAURI__.core;
 
 export const api = {
+  platform: () => invoke('platform'),
+  quitApp: () => invoke('quit_app'),
+  menuReady: () => invoke('menu_ready'),
+  onMenuAction: (handler) => window.__TAURI__.event.listen('menu-action', ({ payload }) => handler(payload)),
   language: () => invoke('language'),
   setLanguage: (language) => invoke('set_language', { language }),
   loadLibrary: () => invoke('load_library'),

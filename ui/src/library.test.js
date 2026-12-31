@@ -80,3 +80,13 @@ test('ten sam plik rozpoznawany mimo innego zapisu ścieżki', () => {
   const f = L.addFile(lib, { name: 'a.md', path: 'C:\\Notatki\\A.md' });
   assert.equal(L.fileByPath(lib, 'c:/notatki/a.md'), f);
 });
+
+test('porównanie ścieżek macOS zachowuje zapis wielkości liter', () => {
+  const lib = L.emptyLibrary();
+  const upper = L.addFile(lib, { name: 'A.md', path: '/Users/Karol/Notatki/A.md' });
+  L.addFile(lib, { name: 'a.md', path: '/Users/Karol/Notatki/a.md' });
+  assert.equal(L.fileByPath(lib, '/Users/Karol/Notatki/A.md', 'macos'), upper);
+  assert.notEqual(L.fileByPath(lib, '/Users/Karol/Notatki/a.md', 'macos'), upper);
+  assert.equal(L.fileByPath(lib, '/Users/karol/Notatki/A.md', 'macos'), undefined);
+  assert.equal(L.fileByPath(lib, '/Users/Karol/Notatki/A.md', 'windows'), upper);
+});

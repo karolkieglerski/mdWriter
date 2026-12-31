@@ -19,6 +19,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
+        "label": "main",
         "title": "mdWriter",
         "width": 1280,
         "height": 860,

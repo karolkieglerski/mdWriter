@@ -1,6 +1,7 @@
 // Model segregatora: kategorie i pliki. Bez DOM i bez dostępu do dysku.
 
 import { t } from './i18n.js';
+import { pathKey as platformPathKey } from './platform.js';
 
 export const SORTS = {
   name: 'Nazwa',
@@ -134,6 +135,6 @@ export function removeFile(lib, id, now = Date.now()) {
 export const baseName = (path) => path.split(/[\\/]/).pop();
 export const stem = (name) => name.replace(/\.[^.]+$/, '');
 
-/** Ścieżki w Windows nie rozróżniają wielkości liter ani rodzaju ukośnika. */
-const pathKey = (p) => p.replaceAll('/', '\\').toLowerCase();
-export const fileByPath = (lib, path) => lib.files.find((f) => f.path && pathKey(f.path) === pathKey(path));
+/** Nie zmieniamy zapisu ścieżek macOS; rzeczywista wielkość liter zależy od wolumenu. */
+export const fileByPath = (lib, path, platform = 'windows') =>
+  lib.files.find((f) => f.path && platformPathKey(f.path, platform) === platformPathKey(path, platform));

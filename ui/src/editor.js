@@ -12,7 +12,7 @@ import { jsonLanguage } from '@codemirror/lang-json';
 import { pythonLanguage } from '@codemirror/lang-python';
 import { rustLanguage } from '@codemirror/lang-rust';
 import { tags } from '@lezer/highlight';
-import { docPath, livePreview, refresh } from './live.js';
+import { docPath, docPlatform, livePreview, refresh } from './live.js';
 import { insertLink, toggleInline } from './format.js';
 import { language, t } from './i18n.js';
 
@@ -53,12 +53,13 @@ const PHRASES = {
 
 const modeSlot = new Compartment();
 const pathSlot = new Compartment();
+const platformSlot = new Compartment();
 
 const modeExtensions = (mode) => (mode === 'live'
   ? [livePreview, EditorView.editorAttributes.of({ class: 'mode-live' })]
   : [rawColors, EditorView.editorAttributes.of({ class: 'mode-raw' })]);
 
-export function createState(text, { mode, path, onChange }) {
+export function createState(text, { mode, path, onChange, platform = 'windows' }) {
   return EditorState.create({
     doc: text,
     extensions: [
@@ -81,16 +82,18 @@ export function createState(text, { mode, path, onChange }) {
       EditorView.updateListener.of((u) => { if (u.docChanged) onChange(); }),
       modeSlot.of(modeExtensions(mode)),
       pathSlot.of(docPath.of(path)),
+      platformSlot.of(docPlatform.of(platform)),
     ],
   });
 }
 
 /** Dopasowuje stan (np. po przełączeniu pliku) do bieżącego widoku i ścieżki. */
-export function configure(view, mode, path) {
+export function configure(view, mode, path, platform = 'windows') {
   view.dispatch({
     effects: [
       modeSlot.reconfigure(modeExtensions(mode)),
       pathSlot.reconfigure(docPath.of(path)),
+      platformSlot.reconfigure(docPlatform.of(platform)),
     ],
   });
   view.dispatch({ effects: refresh.of(view.hasFocus) });

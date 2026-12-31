@@ -1,4 +1,7 @@
 node_modules/
 dist/
+.DS_Store
+# Rust/Tauri build output; src-tauri/.gitignore also contains the Cargo rule.
+/src-tauri/target/
 # Inspiracje: nigdy nie trafiają do repozytorium.
 /insp/

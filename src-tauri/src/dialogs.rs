@@ -1,18 +1,23 @@
 //! Systemowe okna wyboru plików i otwieranie linków.
 
-use std::path::{Path, PathBuf};
+use std::{fs, path::{Path, PathBuf}};
 
 use rfd::AsyncFileDialog;
-use tauri::WebviewWindow;
-use windows::{
-    Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
-    core::{HSTRING, w},
-};
+use tauri::{AppHandle, WebviewWindow};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::{
     error::{AppError, Result},
     lang::tr,
 };
+
+fn native_path(path: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    // Rzeczywista ścieżka zachowuje prawidłową wielkość liter zarówno na APFS, jak i na wolumenach rozróżniających wielkość liter.
+    return fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    #[cfg(not(target_os = "macos"))]
+    path.to_path_buf()
+}
 
 #[tauri::command]
 pub async fn pick_open(window: WebviewWindow) -> Vec<PathBuf> {
@@ -25,7 +30,7 @@ pub async fn pick_open(window: WebviewWindow) -> Vec<PathBuf> {
         .await
         .unwrap_or_default()
         .into_iter()
-        .map(|f| f.path().to_path_buf())
+        .map(|f| native_path(f.path()))
         .collect()
 }
 
@@ -50,7 +55,7 @@ pub async fn pick_save(
     if let Some(dir) = dir_of.as_deref().and_then(Path::parent) {
         dialog = dialog.set_directory(dir);
     }
-    Some(dialog.save_file().await?.path().to_path_buf())
+    Some(native_path(dialog.save_file().await?.path()))
 }
 
 fn is_safe_url(url: &str) -> bool {
@@ -59,20 +64,19 @@ fn is_safe_url(url: &str) -> bool {
 }
 
 /// Otwiera adres w domyślnej przeglądarce. Przepuszcza tylko WWW i e-mail,
-/// bo ShellExecute potrafi też uruchamiać programy.
-#[tauri::command]
-pub fn open_url(url: String) -> Result<()> {
+/// bo systemowe otwieranie adresów może też uruchamiać programy.
+#[tauri::command(async)]
+pub fn open_url(app: AppHandle, url: String) -> Result<()> {
     if !is_safe_url(&url) {
         return Err(AppError::other(tr(
             "Można otwierać tylko adresy http, https i mailto.",
             "Only http, https and mailto addresses can be opened.",
         )));
     }
-    // SAFETY: wszystkie łańcuchy żyją do końca wywołania.
-    let code = unsafe {
-        ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL)
-    };
-    if code.0 as isize > 32 { Ok(()) } else { Err(AppError::other(tr("Nie udało się otworzyć linku.", "Could not open the link."))) }
+    app.opener().open_url(url, None::<&str>).map_err(|_| AppError::other(tr(
+        "Nie udało się otworzyć linku.",
+        "Could not open the link.",
+    )))
 }
 
 #[cfg(test)]

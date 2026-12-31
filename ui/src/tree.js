@@ -18,7 +18,7 @@ export function createTree(app) {
     return h('button', {
       class: 'row file',
       'data-id': f.id,
-      title: f.path ?? t('Plik nie jest jeszcze zapisany na dysku'),
+      title: f.path ? app.locationTitle(f.path) : t('Plik nie jest jeszcze zapisany na dysku'),
       onclick: () => app.openFile(f.id),
     }, icon('FileText'), h('span', { class: 'label' }, f.name), h('span', { class: 'dot', title: t('Niezapisane zmiany') }));
   }
@@ -161,6 +161,7 @@ export function createTree(app) {
   return {
     render,
     rename,
+    locationTitle: app.locationTitle,
     /** Lekka aktualizacja przy pisaniu, bez przebudowy drzewka. */
     markDirty: (id, dirty) => $(`[data-id="${id}"]`, root)?.classList.toggle('dirty', dirty),
     markSelected: applyState,

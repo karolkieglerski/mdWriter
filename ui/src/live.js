@@ -6,9 +6,11 @@ import { syntaxTree } from '@codemirror/language';
 import { imageUrl, renderFragment } from './render.js';
 import { api } from './api.js';
 import { t } from './i18n.js';
+import { isMac, shortcutLabel } from './platform.js';
 
 /** Ścieżka edytowanego pliku, potrzebna do obrazów o ścieżkach względnych. */
 export const docPath = Facet.define({ combine: (v) => v[0] ?? null });
+export const docPlatform = Facet.define({ combine: (v) => v[0] ?? 'windows' });
 
 /** Przelicza widok; wartość mówi, czy edytor ma fokus. */
 export const refresh = StateEffect.define();
@@ -134,7 +136,10 @@ const INLINE = {
   Strikethrough: mark('md-strike'),
   InlineCode: mark('md-code'),
 };
-const linkMark = () => Decoration.mark({ class: 'md-link', attributes: { title: t('Ctrl + kliknięcie otwiera link') } });
+const linkMark = (state) => Decoration.mark({
+  class: 'md-link',
+  attributes: { title: shortcutLabel(t('Ctrl + kliknięcie otwiera link'), state.facet(docPlatform)) },
+});
 
 function buildInline(view) {
   const { state } = view;
@@ -187,7 +192,7 @@ function buildInline(view) {
         const marks = ref.node.getChildren('LinkMark');
         // Samo [słowo] bez adresu to zwykły tekst.
         if (marks.length < 2 || !(ref.node.getChild('URL') || ref.node.getChild('LinkLabel'))) break;
-        add(linkMark(), from, to);
+        add(linkMark(state), from, to);
         if (touched(state, from, to)) break;
         conceal(marks[0].from, marks[0].to);
         conceal(marks[1].from, to);
@@ -195,7 +200,7 @@ function buildInline(view) {
         break;
       }
       case 'URL':
-        if (!['Link', 'Image'].includes(ref.node.parent.name)) add(linkMark(), from, to);
+        if (!['Link', 'Image'].includes(ref.node.parent.name)) add(linkMark(state), from, to);
         break;
       case 'Image': {
         const url = ref.node.getChild('URL');
@@ -293,8 +298,11 @@ const tableField = StateField.define({
 
 const events = EditorView.domEventHandlers({
   mousedown(e, view) {
+
     if (e.button !== 0) return false;
-    if (e.ctrlKey) {
+    const mac = isMac(view.state.facet(docPlatform));
+    const modifier = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (modifier) {
       const url = linkAt(view, view.posAtCoords({ x: e.clientX, y: e.clientY }));
       if (url) {
         e.preventDefault();

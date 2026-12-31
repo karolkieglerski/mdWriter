@@ -94,6 +94,10 @@ export const EN = {
   'Nie można wczytać obrazu: {0}': 'Cannot load image: {0}',
   'Wybierz plik z segregatora, utwórz nowy albo otwórz istniejący.': 'Choose a file from the binder, create a new one or open an existing one.',
   'Spróbuj ponownie': 'Try again',
+  'Wskaż plik': 'Locate file',
+  'Dokument był zapisany w Windows. Wskaż jego położenie na Macu.': 'This document was saved on Windows. Choose its location on this Mac.',
+  'Wybierz plik Markdown na Macu. Po wskazaniu program zapamięta jego nową ścieżkę.': 'Choose the Markdown file on your Mac. The app will remember its new path after you select it.',
+  'Ścieżka Windows — wskaż plik na Macu': 'Windows path — locate the file on this Mac',
 
   // Komunikaty
   'Zamknij komunikat': 'Close message',
